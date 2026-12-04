@@ -173,16 +173,28 @@ async function recipients(env: PlatformEnv) {
     ).all<{ email: string }>()
   ).results.map((r) => r.email);
 }
+// Each admin is mailed on their own. It throws only when no admin got the mail, so the caller's retry on the next tick
+// never mails again the admins who already have it (one address that keeps failing would otherwise resend the mail
+// to every other admin every 5 minutes).
 async function mail(env: PlatformEnv, subject: string, text: string) {
   const to = await recipients(env);
   if (!to.length || !env.PLATFORM_AUTH_MAIL) return false;
+  let accepted = 0,
+    failure: unknown;
   for (const address of to)
-    await env.PLATFORM_AUTH_MAIL.send({
-      from: { email: sender, name: 'WebshopToolbox drift' },
-      to: address,
-      subject,
-      text,
-    });
+    try {
+      await env.PLATFORM_AUTH_MAIL.send({
+        from: { email: sender, name: 'WebshopToolbox drift' },
+        to: address,
+        subject,
+        text,
+      });
+      accepted++;
+    } catch (error) {
+      failure = error;
+      console.error(`Driftsmailen kunne ikke sendes til ${address}`, error);
+    }
+  if (!accepted) throw failure;
   return true;
 }
 async function names(env: PlatformEnv) {
