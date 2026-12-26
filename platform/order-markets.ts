@@ -7,6 +7,8 @@ import type { PlatformEnv } from './types';
 type MarketNode = {
   id: string;
   presentmentCurrencyCode?: string;
+  edited?: boolean;
+  current?: { shopMoney?: { amount?: string } } | null;
   original?: { shopMoney?: { amount?: string } } | null;
   net?: { shopMoney?: { amount?: string } } | null;
   shipping?: { countryCodeV2?: string } | null;
@@ -37,7 +39,11 @@ export function orderMarket(node: NonNullable<MarketNode>) {
         ? total.amount
         : null,
     // In the shop's currency: the order total before returns, and Shopify's net payment (received minus refunded).
-    orderTotal: amount(node.original?.shopMoney?.amount),
+    // An edited order (e.g. a line removed in Shopify after purchase) shows its current total instead, as its
+    // invoice does (order-check.ts), so the amount follows the edit.
+    orderTotal: amount(
+      (node.edited ? node.current : node.original)?.shopMoney?.amount,
+    ),
     netPayment: amount(node.net?.shopMoney?.amount),
   };
 }
@@ -64,7 +70,7 @@ export async function fillOrderMarkets(
     const batch = ids.slice(i, i + 50);
     const data = await orderQuery<{ nodes: MarketNode[] }>(
       access,
-      'query OrderMarkets($ids:[ID!]!){nodes(ids:$ids){... on Order{id presentmentCurrencyCode shipping:shippingAddress{countryCodeV2} billing:billingAddress{countryCodeV2} total:currentTotalPriceSet{presentmentMoney{amount currencyCode}} original:totalPriceSet{shopMoney{amount}} net:netPaymentSet{shopMoney{amount}}}}}',
+      'query OrderMarkets($ids:[ID!]!){nodes(ids:$ids){... on Order{id presentmentCurrencyCode edited current:currentTotalPriceSet{shopMoney{amount}} shipping:shippingAddress{countryCodeV2} billing:billingAddress{countryCodeV2} total:currentTotalPriceSet{presentmentMoney{amount currencyCode}} original:totalPriceSet{shopMoney{amount}} net:netPaymentSet{shopMoney{amount}}}}}',
       { ids: batch },
       'Shopify kunne ikke hente ordrernes land og valuta.',
     );
