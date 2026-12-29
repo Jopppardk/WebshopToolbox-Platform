@@ -172,6 +172,40 @@ export async function assertNoPendingRegulation(
       );
   }
 }
+// A reconciliation regulates the company-wide inventory account, so it is not tied to the selected webshop's
+// booking start: it may be started from a webshop that is not booked itself, as long as one of the company's
+// active webshops has a booking start for both Shopify and Dinero that covers the voucher date.
+async function reconcileBookingDate(
+  env: PlatformEnv,
+  company: string,
+  shop: string,
+  date: string,
+) {
+  const shops = (
+    await env.PLATFORM_DB.prepare(
+      "SELECT DISTINCT d.webshop_id id FROM booking_start_dates d JOIN webshops w ON w.company_id=d.company_id AND w.id=d.webshop_id WHERE d.company_id=? AND w.status='active' ORDER BY d.webshop_id=? DESC, d.webshop_id",
+    )
+      .bind(company, shop)
+      .all<{ id: string }>()
+  ).results.map((r) => r.id);
+  if (!shops.includes(shop)) shops.unshift(shop);
+  const errors: unknown[] = [];
+  for (const id of shops) {
+    try {
+      return await bookingDate(env, company, id, 'shopify', date);
+    } catch (e) {
+      errors.push(e);
+    }
+  }
+  // Prefer a reason from a webshop that has a booking start (e.g. outside the period) over a missing start.
+  throw (
+    errors.find(
+      (e) =>
+        !(e instanceof HttpError) ||
+        !e.message.startsWith('Gem bogføringsstart'),
+    ) ?? errors[0]
+  );
+}
 export async function commitStocktake(
   env: PlatformEnv,
   actor: Actor,
@@ -219,13 +253,10 @@ export async function commitStocktake(
   }
   if (value.expiresAt < Date.now())
     throw new HttpError(409, 'Forslaget er udløbet.');
-  await bookingDate(
-    env,
-    company,
-    shop,
-    'shopify',
-    value.voucher?.VoucherDate || new Date().toISOString(),
-  );
+  const voucherDate = value.voucher?.VoucherDate || new Date().toISOString();
+  if (value.kind === 'reconcile')
+    await reconcileBookingDate(env, company, shop, voucherDate);
+  else await bookingDate(env, company, shop, 'shopify', voucherDate);
   const connection = await db
       .prepare('SELECT * FROM accounting_connections WHERE company_id=?')
       .bind(company)
