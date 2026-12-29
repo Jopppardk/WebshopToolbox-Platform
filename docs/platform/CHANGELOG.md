@@ -2,6 +2,8 @@
 
 Nyeste først. Skriv en ny note øverst for hver udgivet ændring: dato, hvem (Codex/Claude), hvad, filer/endpoints, migrering og hvad der ikke er verificeret. Indtil 6. oktober 2026 hed filen HANDOVER.md; noterne og de historiske afsnit nedenfor er flyttet hertil uændret. Aktuel status står i [HANDOVER.md](HANDOVER.md).
 
+> 29. december 2026 – Udgivet (Claude): PR #230 (Lager: regulér Dinero fra en webshop uden egen bogføringsstart) er udgivet på dev og prod fra main `3fcbe35ffe5a0d8ae016fce6d1763f738002723c` (workflow-run 52600202237, grøn). Ingen migrering. Ikke set på Lager i prod efter udgivelsen.
+
 > 29. december 2026 – Lager: regulering fra en webshop uden egen bogføringsstart (Claude): "Regulér Dinero" fejlede for SafePets.dk med "Gem bogføringsstart for både datakilden og Dinero først.", fordi godkendelsen krævede bogføringsstart for Shopify og Dinero på den valgte webshop. Reguleringen gælder virksomhedens fælles lagerkonto, så `commitStocktake` (`platform/production-stocktake.ts`, `reconcileBookingDate`) godtager nu bogføringsstarten fra en hvilken som helst aktiv webshop i virksomheden (den valgte først); bilagsdatoen skal stadig ligge inden for dens periode. Lageroptællinger kræver uændret den valgte webshops egen bogføringsstart. Ingen migrering. Ikke afprøvet mod rigtig Dinero.
 
 > 26. december 2026 – Udgivet (Claude): PR #228 (beløb på ændrede ordrer) er udgivet på dev og prod fra main `8ecbe8eff643f594eecf9d5aef4dd325b0ba827f` (workflow-run 51992560433, grøn). Migrering 0055 kørt på dev (run 51992290935) og prod (run 51992417896). Ingen Dinero-rettelser: `order_total` bruges kun til visning; faktura og bogføring læser ordren direkte fra Shopify. Ikke set på Salg i prod efter udgivelsen.
