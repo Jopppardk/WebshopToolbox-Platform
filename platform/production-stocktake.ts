@@ -174,7 +174,8 @@ export async function assertNoPendingRegulation(
 }
 // A reconciliation regulates the company-wide inventory account, so it is not tied to the selected webshop's
 // booking start: it may be started from a webshop that is not booked itself, as long as one of the company's
-// active webshops has a booking start for both Shopify and Dinero that covers the voucher date.
+// active webshops has a booking start for both Shopify and Dinero that covers the voucher date. Returns that webshop,
+// whose bookkeeping settings (draft or booked) the regulation follows.
 async function reconcileBookingDate(
   env: PlatformEnv,
   company: string,
@@ -192,7 +193,8 @@ async function reconcileBookingDate(
   const errors: unknown[] = [];
   for (const id of shops) {
     try {
-      return await bookingDate(env, company, id, 'shopify', date);
+      await bookingDate(env, company, id, 'shopify', date);
+      return id;
     } catch (e) {
       errors.push(e);
     }
@@ -254,9 +256,10 @@ export async function commitStocktake(
   if (value.expiresAt < Date.now())
     throw new HttpError(409, 'Forslaget er udløbet.');
   const voucherDate = value.voucher?.VoucherDate || new Date().toISOString();
-  if (value.kind === 'reconcile')
-    await reconcileBookingDate(env, company, shop, voucherDate);
-  else await bookingDate(env, company, shop, 'shopify', voucherDate);
+  const settingsShop =
+    value.kind === 'reconcile'
+      ? await reconcileBookingDate(env, company, shop, voucherDate)
+      : (await bookingDate(env, company, shop, 'shopify', voucherDate), shop);
   const connection = await db
       .prepare('SELECT * FROM accounting_connections WHERE company_id=?')
       .bind(company)
@@ -271,13 +274,15 @@ export async function commitStocktake(
       .prepare(
         'SELECT * FROM tier1_preferences WHERE company_id=? AND webshop_id=?',
       )
-      .bind(company, shop)
+      .bind(company, settingsShop)
       .first<any>();
+  // A reconciliation from a webshop without bookkeeping settings of its own follows the webshop whose booking start it
+  // used; without settings there either, the voucher is left as a draft in Dinero.
   if (
     connection?.organization_id !== value.account.organizationId ||
     connection?.revision !== value.account.revision ||
     mapping?.accounts_json !== value.account.mapping ||
-    !prefs
+    (!prefs && value.kind !== 'reconcile')
   )
     throw new HttpError(409, 'Opsætningen er ændret.');
   const credentials = await unseal(
@@ -338,13 +343,15 @@ export async function commitStocktake(
   const access = await shopAccess(env, company, shop),
     client = await dineroClient(credentials),
     book =
+      !!prefs &&
       JSON.parse(prefs.preferences_json).automation?.inventoryBookDinero ===
-      true;
+        true;
   const claimPayload = {
     ...value,
     stocktakeVersion: state.version,
     connectionRevision: connection.revision,
-    preferencesRevision: prefs.revision,
+    preferencesRevision: prefs?.revision ?? null,
+    ...(reconcile ? { preferencesWebshop: settingsShop } : {}),
     mappingJson: mapping.accounts_json,
     approvedBy: actor.id,
     book,
